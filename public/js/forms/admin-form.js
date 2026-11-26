@@ -1163,9 +1163,36 @@ export const buildAdminProductSelector = async () => {
   const picSelectorGroup = buildAdminPicSelector();
   selectorRow.append(nameSelectorGroup, picSelectorGroup);
 
-  selectorWrapper.append(filterLabel, typeFilter, selectorRow);
+  // Shown by populateProductSubFilter once the chosen Product Type has subcategories
+  const subFilterGroup = buildAdminProductSubFilter();
+
+  selectorWrapper.append(filterLabel, typeFilter, subFilterGroup, selectorRow);
 
   return selectorWrapper;
+};
+
+const buildAdminProductSubFilter = () => {
+  const group = document.createElement("div");
+  group.className = "product-sub-filter-group hidden";
+  group.id = "product-sub-filter-group";
+
+  const label = document.createElement("label");
+  label.setAttribute("for", "edit-product-sub-filter");
+  label.textContent = "Select by Subcategory";
+
+  const subFilter = document.createElement("select");
+  subFilter.className = "form-select";
+  subFilter.id = "edit-product-sub-filter";
+  subFilter.name = "edit-product-sub-filter";
+
+  const allOption = document.createElement("option");
+  allOption.value = "All";
+  allOption.textContent = "All";
+  allOption.selected = true;
+  subFilter.append(allOption);
+
+  group.append(label, subFilter);
+  return group;
 };
 
 const buildAdminPicSelector = () => {

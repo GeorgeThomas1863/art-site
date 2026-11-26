@@ -20,6 +20,7 @@ vi.mock("../public/js/helpers/admin-categories.js", () => ({
   confirmProductCodeUnique: vi.fn(),
   resetAutoProductCode: vi.fn(),
   populateSubcategorySelect: vi.fn(),
+  populateProductSubFilter: vi.fn(),
 }));
 
 import { runEditProduct } from "../public/js/helpers/admin-products.js";

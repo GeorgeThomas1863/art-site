@@ -3,7 +3,7 @@ import { sendToBack } from "../util/api-front.js";
 import { buildNewProductParams, getEditProductParams } from "../util/params.js";
 import { displayPopup, displayConfirmDialog } from "../util/popup.js";
 import { buildPicSlot } from "../forms/admin-form.js";
-import { confirmProductCodeUnique, resetAutoProductCode, prefillNextProductCode, populateSubcategorySelect } from "./admin-categories.js";
+import { confirmProductCodeUnique, resetAutoProductCode, prefillNextProductCode, populateSubcategorySelect, populateProductSubFilter } from "./admin-categories.js";
 
 let adminProductCache = [];
 
@@ -309,7 +309,20 @@ const hasProtectedEditProductCode = (codeInput) => {
 export const changeAdminProductFilter = async (changeElement) => {
   if (!changeElement) return null;
 
-  const matchingProducts = getProductsByType(adminProductCache, changeElement.value);
+  // A new Product Type starts its subcategory filter at All
+  populateProductSubFilter("All");
+  return applyAdminProductFilter(changeElement.value, "All");
+};
+
+export const changeAdminProductSubFilter = async (changeElement) => {
+  if (!changeElement) return null;
+
+  const productFilter = document.getElementById("edit-product-filter");
+  return applyAdminProductFilter(productFilter?.value || "All", changeElement.value);
+};
+
+const applyAdminProductFilter = async (productType, productSubType) => {
+  const matchingProducts = getFilteredProducts(adminProductCache, productType, productSubType);
   const rendered = renderAdminProductSelector(matchingProducts);
   if (!rendered) return null;
 
@@ -345,16 +358,23 @@ export const populateAdminProductSelector = async (inputArray) => {
 
   adminProductCache = inputArray;
   const productFilter = document.getElementById("edit-product-filter");
-  const matchingProducts = getProductsByType(inputArray, productFilter?.value || "All");
+  const matchingProducts = getFilteredProducts(inputArray, productFilter?.value || "All", readProductSubFilterValue());
   return renderAdminProductSelector(matchingProducts);
 };
 
-const getProductsByType = (products, productType) => {
+const readProductSubFilterValue = () => {
+  const subFilter = document.getElementById("edit-product-sub-filter");
+  return subFilter?.value || "All";
+};
+
+const getFilteredProducts = (products, productType, productSubType) => {
   if (productType === "All") return products;
 
   const matchingProducts = [];
   for (let i = 0; i < products.length; i++) {
-    if (products[i].productType === productType) matchingProducts.push(products[i]);
+    if (products[i].productType !== productType) continue;
+    if (productSubType !== "All" && products[i].productSubType !== productSubType) continue;
+    matchingProducts.push(products[i]);
   }
 
   return matchingProducts;
@@ -593,7 +613,8 @@ const syncProductFilterToEdited = (productId) => {
   const targetType = editedProduct.productType || "All";
   productFilter.value = targetType;
   if (productFilter.value !== targetType) productFilter.value = "All"; // the type key is missing from the filter options
-  return renderAdminProductSelector(getProductsByType(adminProductCache, productFilter.value));
+  populateProductSubFilter(editedProduct.productSubType || "All");
+  return renderAdminProductSelector(getFilteredProducts(adminProductCache, productFilter.value, readProductSubFilterValue()));
 };
 
 const findCachedProduct = (productId) => {

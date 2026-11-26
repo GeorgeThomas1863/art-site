@@ -166,4 +166,44 @@ describe("admin product type filter", () => {
     expect(productSelector.value).toBe("");
     expect(getOptionValues(productSelector)).toEqual(["", "2"]);
   });
+
+  test("narrows the type's products by the subcategory filter, with All showing the whole type", async () => {
+    const productSelector = new FakeSelect();
+    const placeholder = new FakeElement("option");
+    placeholder.value = "";
+    placeholder.disabled = true;
+    productSelector.append(placeholder);
+    const typeFilter = new FakeSelect();
+    typeFilter.value = "paintings";
+    const subFilter = new FakeSelect();
+    subFilter.value = "All";
+    global.document = {
+      createElement: (tagName) => new FakeElement(tagName),
+      querySelector: () => null,
+      getElementById: (id) => {
+        if (id === "product-selector") return productSelector;
+        if (id === "edit-product-filter") return typeFilter;
+        if (id === "edit-product-sub-filter") return subFilter;
+        return null;
+      },
+    };
+    const { changeAdminProductSubFilter, populateAdminProductSelector } = await import("../public/js/helpers/admin-products.js");
+    const products = [
+      { productId: "1", productCode: "A1", name: "Amber", productType: "paintings", productSubType: "small" },
+      { productId: "2", productCode: "A2", name: "Azure", productType: "paintings", productSubType: "large" },
+      { productId: "3", productCode: "A3", name: "Ash", productType: "paintings" },
+      { productId: "4", productCode: "B1", name: "Blue", productType: "prints", productSubType: "small" },
+    ];
+
+    await populateAdminProductSelector(products);
+    expect(getOptionValues(productSelector)).toEqual(["", "1", "2", "3"]);
+
+    subFilter.value = "small";
+    await changeAdminProductSubFilter(subFilter);
+    expect(getOptionValues(productSelector)).toEqual(["", "1"]);
+
+    subFilter.value = "All";
+    await changeAdminProductSubFilter(subFilter);
+    expect(getOptionValues(productSelector)).toEqual(["", "1", "2", "3"]);
+  });
 });

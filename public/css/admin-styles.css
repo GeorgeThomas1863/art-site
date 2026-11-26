@@ -1333,6 +1333,10 @@
   border: 1px solid #e0e0e0;
 }
 
+.product-sub-filter-group {
+  margin-top: 0.75rem;
+}
+
 .product-selector-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

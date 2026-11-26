@@ -417,6 +417,30 @@ export const populateCategorySelects = async (categoryArray) => {
     }
   }
 
+  populateProductSubFilter();
+  return true;
+};
+
+// Edit pane's "Select by Subcategory" filter: refilled from the chosen Product Type and hidden when that
+// type has none. selectedKey (or the current pick) is kept if the new list has it, otherwise "All".
+export const populateProductSubFilter = (selectedKey) => {
+  const typeFilter = document.getElementById("edit-product-filter");
+  const subFilter = document.getElementById("edit-product-sub-filter");
+  if (!typeFilter || !subFilter) return null;
+
+  const keyToSelect = selectedKey ?? subFilter.value;
+  const subcategories = findCachedSubcategories(typeFilter.value);
+
+  subFilter.innerHTML = "";
+  subFilter.append(buildSubcategoryOption("All", "All"));
+  for (let i = 0; i < subcategories.length; i++) {
+    subFilter.append(buildSubcategoryOption(subcategories[i].key, subcategories[i].title));
+  }
+
+  subFilter.value = hasSubcategoryKey(subcategories, keyToSelect) ? keyToSelect : "All";
+
+  const group = document.getElementById("product-sub-filter-group");
+  if (group) group.classList.toggle("hidden", subcategories.length === 0);
   return true;
 };
 

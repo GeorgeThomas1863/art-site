@@ -1,5 +1,5 @@
 import { runModalTrigger, runModalClose, runChangeStatusCard, updateAdminStats } from "./helpers/admin-run.js"; //prettier-ignore
-import { runAddNewProduct, runEditProduct, runDeleteProduct, changeAdminProductSelector, changeAdminProductFilter, changeEditProductType, changeEditProductSubType, resetEditSubcategory, runAddPicSlot, runRemovePicSlot, toggleAdminPicSelector, closeAdminPicSelector, selectAdminProductByPic, moveAdminPicSelectorFocus } from "./helpers/admin-products.js";
+import { runAddNewProduct, runEditProduct, runDeleteProduct, changeAdminProductSelector, changeAdminProductFilter, changeAdminProductSubFilter, changeEditProductType, changeEditProductSubType, resetEditSubcategory, runAddPicSlot, runRemovePicSlot, toggleAdminPicSelector, closeAdminPicSelector, selectAdminProductByPic, moveAdminPicSelectorFocus } from "./helpers/admin-products.js";
 import { runAddCategory, runDeleteCategory, runRenameCategory, runSaveCategoryDescription, toggleDescriptionRow, closeDescriptionRow, runDeleteCategoryDescription, runChangeCategoryLetter, loadCategories, prefillNextProductCode, populateSubcategorySelect, runAddSubcategory, toggleSubcategoryAddRow, closeSubcategoryAddRow, runChangeSubcategoryLetter, runRenameSubcategory, runMoveSubcategory, runDeleteSubcategory, startCategoryDrag, moveCategoryDrag, endCategoryDrag, cancelCategoryDrag } from "./helpers/admin-categories.js"; //prettier-ignore
 import { runAddNewEvent, runEditEvent, runDeleteEvent, changeAdminEventSelector } from "./helpers/admin-events.js";
 import { runSendNewsletter, runSendTestNewsletter, runAddSubscriber, runRemoveSubscriber, runRefreshSubscriberList, changeAdminNewsletterSelector, runDeleteNewsletter, runUpdateNewsletter, handleQuillImageClick, runNewsletterImageUpload } from "./helpers/admin-newsletter.js";
@@ -278,6 +278,7 @@ export const changeHandler = async (e) => {
   //Product selector
   if (changeId === "product-selector") await changeAdminProductSelector(changeElement);
   if (changeId === "edit-product-filter") await changeAdminProductFilter(changeElement);
+  if (changeId === "edit-product-sub-filter") await changeAdminProductSubFilter(changeElement);
 
   //Product type -> auto-fill next product code
   // Subcategory list first: the code prefill awaits a fetch, and the old category's list must not stay pickable meanwhile
