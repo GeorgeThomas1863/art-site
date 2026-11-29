@@ -111,6 +111,13 @@ const findTitleError = (trimmedTitle) => {
   return null;
 };
 
+const findDescriptionError = (description) => {
+  if (typeof description !== "string") return "Description must be text";
+  if (description.trim().length > MAX_DESCRIPTION_LENGTH) return `Description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer`;
+
+  return null;
+};
+
 //---------- read ----------
 
 // Docs missing sortOrder (pre-existing data) sort after every doc that has one, keeping
@@ -212,7 +219,8 @@ export const buildCategoryList = async () => {
         subcategories.push({ ...savedSubcategories[j], productCount: subcategoryCount });
       }
       const description = category.description || "";
-      list.push({ key: category.key, title: category.title, letter: category.letter, description, productCount, subcategories });
+      const defaultProductDescription = category.defaultProductDescription || "";
+      list.push({ key: category.key, title: category.title, letter: category.letter, description, defaultProductDescription, productCount, subcategories });
     }
 
     return list;
@@ -332,12 +340,10 @@ export const updateCategoryDescription = async (inputParams) => {
   try {
     const { key, description } = inputParams || {};
     if (!key) return { success: false, message: "No category key provided" };
-    if (typeof description !== "string") return { success: false, message: "Description must be text" };
 
+    const descriptionError = findDescriptionError(description);
+    if (descriptionError) return { success: false, message: descriptionError };
     const trimmedDescription = description.trim();
-    if (trimmedDescription.length > MAX_DESCRIPTION_LENGTH) {
-      return { success: false, message: `Description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer` };
-    }
 
     const lookupParams = { keyToLookup: "key", itemValue: key };
     const checkModel = new dbModel(lookupParams, CATEGORIES_COLLECTION());
@@ -539,7 +545,7 @@ export const deleteCategory = async (key) => {
 
 //---------- subcategories ----------
 
-// Subcategories live on their parent category doc as an ordered array of { key, title, letter? };
+// Subcategories live on their parent category doc as an ordered array of { key, title, letter?, defaultProductDescription? };
 // array position is display order. A product points at one through productSubType (the key). A
 // subcategory with a letter gives its products that product-code prefix instead of the category's;
 // without one they use the category's. Deleting a subcategory leaves its products untouched.
@@ -567,10 +573,9 @@ export const addSubcategory = async (inputParams) => {
     if (findSubcategoryIndex(subcategories, key) !== -1) return { success: false, message: "Subcategory already exists" };
 
     const newSubcategory = upperLetter ? { key, title: trimmedTitle, letter: upperLetter } : { key, title: trimmedTitle };
-    subcategories.push(newSubcategory);
-
-    const saveData = await saveSubcategories(categoryKey, subcategories);
-    if (!saveData.success) return saveData;
+    const pushModel = new dbModel(buildSubcategoryParams(categoryKey, { entryObj: newSubcategory }), CATEGORIES_COLLECTION());
+    const updateData = await pushModel.pushArrayEntry();
+    if (!updateData?.matchedCount) return { success: false, message: "Subcategory already exists" };
 
     return { success: true, message: "Subcategory added successfully", subcategory: newSubcategory };
   } catch (error) {
@@ -595,9 +600,7 @@ export const updateSubcategoryTitle = async (inputParams) => {
     if (index === -1) return { success: false, message: "Subcategory not found" };
     if (subcategories[index].title === trimmedTitle) return { success: true, message: "Title unchanged", title: trimmedTitle };
 
-    subcategories[index] = { ...subcategories[index], title: trimmedTitle };
-
-    const saveData = await saveSubcategories(categoryKey, subcategories);
+    const saveData = await updateSubcategoryFields(categoryKey, subcategoryKey, { title: trimmedTitle });
     if (!saveData.success) return saveData;
 
     return { success: true, message: `Subcategory renamed to "${trimmedTitle}"`, title: trimmedTitle };
@@ -639,10 +642,9 @@ export const updateSubcategoryLetter = async (inputParams) => {
       if (renamedCount === null) return { success: false, message: "Failed to rename product codes; letter not changed" };
     }
 
-    const { letter: _oldLetter, ...subcategoryWithoutLetter } = subcategories[index];
-    subcategories[index] = newLetter ? { ...subcategoryWithoutLetter, letter: newLetter } : subcategoryWithoutLetter;
-
-    const saveData = await saveSubcategories(categoryKey, subcategories);
+    const saveData = newLetter
+      ? await updateSubcategoryFields(categoryKey, subcategoryKey, { letter: newLetter })
+      : await updateSubcategoryFields(categoryKey, subcategoryKey, {}, ["letter"]);
     if (!saveData.success) {
       if (renamedCount > 0) {
         return { success: false, message: `${renamedCount} product code${renamedCount === 1 ? "" : "s"} renamed, but failed to update subcategory letter` };
@@ -676,12 +678,10 @@ export const moveSubcategory = async (inputParams) => {
     const targetIndex = direction === "up" ? index - 1 : index + 1;
     if (targetIndex < 0 || targetIndex >= subcategories.length) return { success: false, message: "Subcategory cannot move further" };
 
-    const movedSubcategory = subcategories[index];
-    subcategories[index] = subcategories[targetIndex];
-    subcategories[targetIndex] = movedSubcategory;
-
-    const saveData = await saveSubcategories(categoryKey, subcategories);
-    if (!saveData.success) return saveData;
+    const swapParams = { firstIndex: index, firstValue: subcategoryKey, secondIndex: targetIndex, secondValue: subcategories[targetIndex].key };
+    const swapModel = new dbModel(buildSubcategoryParams(categoryKey, swapParams), CATEGORIES_COLLECTION());
+    const updateData = await swapModel.swapArrayEntries();
+    if (!updateData?.matchedCount) return { success: false, message: "Subcategories changed while moving; reload and try again" };
 
     return { success: true, message: "Subcategory order updated" };
   } catch (error) {
@@ -695,22 +695,69 @@ export const deleteSubcategory = async (inputParams) => {
     const { categoryKey, subcategoryKey } = inputParams || {};
     if (!categoryKey || !subcategoryKey) return { success: false, message: "No subcategory key provided" };
 
-    const subcategories = await getSubcategories(categoryKey);
-    if (!subcategories) return { success: false, message: "Category not found" };
-
-    const index = findSubcategoryIndex(subcategories, subcategoryKey);
-    if (index === -1) return { success: false, message: "Subcategory not found" };
-
-    subcategories.splice(index, 1);
-
-    const saveData = await saveSubcategories(categoryKey, subcategories);
-    if (!saveData.success) return saveData;
+    const pullModel = new dbModel(buildSubcategoryParams(categoryKey, { entryValue: subcategoryKey }), CATEGORIES_COLLECTION());
+    const updateData = await pullModel.pullArrayEntry();
+    if (!updateData?.matchedCount) return { success: false, message: "Category not found" };
+    if (!updateData.modifiedCount) return { success: false, message: "Subcategory not found" };
 
     return { success: true, message: "Subcategory deleted successfully" };
   } catch (error) {
     console.error("deleteSubcategory error:", error);
     return { success: false, message: "Failed to delete subcategory" };
   }
+};
+
+//---------- default product descriptions ----------
+
+// Optional text that pre-fills the Description box of a new product. A category with subcategories
+// keeps one per subcategory; a category without any keeps one on the category doc. Empty text clears it.
+export const updateDefaultProductDescription = async (inputParams) => {
+  try {
+    const { categoryKey, subcategoryKey, defaultProductDescription } = inputParams || {};
+    if (!categoryKey) return { success: false, message: "No category key provided" };
+
+    const descriptionError = findDescriptionError(defaultProductDescription);
+    if (descriptionError) return { success: false, message: descriptionError };
+    const trimmedDescription = defaultProductDescription.trim();
+
+    const lookupParams = { keyToLookup: "key", itemValue: categoryKey };
+    const checkModel = new dbModel(lookupParams, CATEGORIES_COLLECTION());
+    const category = await checkModel.getUniqueItem();
+    if (!category) return { success: false, message: "Category not found" };
+
+    const subcategories = category.subcategories || [];
+    if (subcategoryKey) return await saveSubcategoryDefaultDescription(categoryKey, subcategories, subcategoryKey, trimmedDescription);
+    if (subcategories.length) return { success: false, message: "This category has subcategories; set the default on a subcategory" };
+
+    return await saveCategoryDefaultDescription(category, trimmedDescription);
+  } catch (error) {
+    console.error("updateDefaultProductDescription error:", error);
+    return { success: false, message: "Failed to save default product description" };
+  }
+};
+
+const saveSubcategoryDefaultDescription = async (categoryKey, subcategories, subcategoryKey, description) => {
+  const index = findSubcategoryIndex(subcategories, subcategoryKey);
+  if (index === -1) return { success: false, message: "Subcategory not found" };
+
+  const saveData = await updateSubcategoryFields(categoryKey, subcategoryKey, { defaultProductDescription: description });
+  if (!saveData.success) return saveData;
+
+  return buildDefaultDescriptionResult(subcategories[index].title, description);
+};
+
+const saveCategoryDefaultDescription = async (category, description) => {
+  const updateParams = { keyToLookup: "key", itemValue: category.key, updateObj: { defaultProductDescription: description } };
+  const updateModel = new dbModel(updateParams, CATEGORIES_COLLECTION());
+  const updateData = await updateModel.updateObjItem();
+  if (!updateData?.matchedCount) return { success: false, message: "Failed to save default product description" };
+
+  return buildDefaultDescriptionResult(category.title, description);
+};
+
+const buildDefaultDescriptionResult = (title, description) => {
+  const action = description ? "saved" : "cleared";
+  return { success: true, message: `Default product description ${action} for "${title}"`, defaultProductDescription: description };
 };
 
 const getSubcategories = async (categoryKey) => {
@@ -730,13 +777,18 @@ const findSubcategoryIndex = (subcategories, key) => {
   return -1;
 };
 
-const saveSubcategories = async (categoryKey, subcategories) => {
-  const updateParams = { keyToLookup: "key", itemValue: categoryKey, updateObj: { subcategories } };
-  const updateModel = new dbModel(updateParams, CATEGORIES_COLLECTION());
-  const updateData = await updateModel.updateObjItem();
-  if (!updateData?.matchedCount) return { success: false, message: "Failed to save subcategories" };
+// Writes only the named fields of one subcategory; matchedCount is 0 when it was deleted meanwhile
+const updateSubcategoryFields = async (categoryKey, subcategoryKey, setObj, unsetFields = []) => {
+  const entryParams = { entryValue: subcategoryKey, setObj, unsetFields };
+  const updateModel = new dbModel(buildSubcategoryParams(categoryKey, entryParams), CATEGORIES_COLLECTION());
+  const updateData = await updateModel.updateArrayEntry();
+  if (!updateData?.matchedCount) return { success: false, message: "Subcategory not found" };
 
-  return { success: true, message: "Subcategories saved" };
+  return { success: true, message: "Subcategory saved" };
+};
+
+const buildSubcategoryParams = (categoryKey, entryParams) => {
+  return { keyToLookup: "key", itemValue: categoryKey, arrayField: "subcategories", entryKey: "key", ...entryParams };
 };
 
 //---------- product code generation ----------

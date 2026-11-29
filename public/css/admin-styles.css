@@ -507,7 +507,7 @@
   outline: none;
 }
 
-/* Description link + box: sits between the subcategory rows and the add-subcategory link, on the same columns */
+/* Category description and default product description links + boxes, on the same columns as the rows */
 .category-description-panel {
   grid-column: 1 / -1;
   display: flex;
@@ -515,12 +515,14 @@
   gap: 0.5rem;
 }
 
-.category-description-row {
+.category-description-row,
+.default-description-row {
   display: grid;
   grid-template-columns: var(--category-columns);
   column-gap: 0.8rem;
 }
 
+.default-description-row.hidden,
 .category-description-row.hidden,
 .category-item .btn-delete-description.hidden {
   display: none;

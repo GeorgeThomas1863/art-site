@@ -46,6 +46,50 @@ class dbModel {
     return updateData;
   }
 
+  //ARRAY ENTRY STUFF
+  // Each method changes one entry of an array of objects inside one doc (e.g. a category's
+  // subcategories) in a single atomic write, so concurrent edits to other entries survive.
+
+  async pushArrayEntry() {
+    const { keyToLookup, itemValue, arrayField, entryKey, entryObj } = this.dataObject;
+    const safeEntryValue = sanitizeMongoValue(entryObj[entryKey]);
+    // Matches only while no entry with the same key exists, so two concurrent adds can't duplicate it
+    const filterObj = { [keyToLookup]: sanitizeMongoValue(itemValue), [`${arrayField}.${entryKey}`]: { $ne: safeEntryValue } };
+    const updateData = await dbGet().collection(this.collection).updateOne(filterObj, { $push: { [arrayField]: entryObj } }); //prettier-ignore
+    return updateData;
+  }
+
+  async updateArrayEntry() {
+    const { keyToLookup, itemValue, arrayField, entryKey, entryValue, setObj, unsetFields } = this.dataObject;
+    const filterObj = { [keyToLookup]: sanitizeMongoValue(itemValue), [`${arrayField}.${entryKey}`]: sanitizeMongoValue(entryValue) };
+    const updateObj = buildArrayEntryUpdate(arrayField, setObj, unsetFields);
+    const updateData = await dbGet().collection(this.collection).updateOne(filterObj, updateObj);
+    return updateData;
+  }
+
+  async pullArrayEntry() {
+    const { keyToLookup, itemValue, arrayField, entryKey, entryValue } = this.dataObject;
+    const filterObj = { [keyToLookup]: sanitizeMongoValue(itemValue) };
+    const updateObj = { $pull: { [arrayField]: { [entryKey]: sanitizeMongoValue(entryValue) } } };
+    const updateData = await dbGet().collection(this.collection).updateOne(filterObj, updateObj);
+    return updateData;
+  }
+
+  // Swaps two entries in place. The filter only matches while both entries still sit at the given
+  // positions, and the pipeline swaps the stored entries, so neither entry's other fields go stale.
+  async swapArrayEntries() {
+    const { keyToLookup, itemValue, arrayField, entryKey, firstIndex, firstValue, secondIndex, secondValue } = this.dataObject;
+    const filterObj = {
+      [keyToLookup]: sanitizeMongoValue(itemValue),
+      [`${arrayField}.${firstIndex}.${entryKey}`]: sanitizeMongoValue(firstValue),
+      [`${arrayField}.${secondIndex}.${entryKey}`]: sanitizeMongoValue(secondValue),
+    };
+    const swappedIndex = { $switch: { branches: [{ case: { $eq: ["$$i", firstIndex] }, then: secondIndex }, { case: { $eq: ["$$i", secondIndex] }, then: firstIndex }], default: "$$i" } }; //prettier-ignore
+    const swappedArray = { $map: { input: { $range: [0, { $size: `$${arrayField}` }] }, as: "i", in: { $arrayElemAt: [`$${arrayField}`, swappedIndex] } } }; //prettier-ignore
+    const updateData = await dbGet().collection(this.collection).updateOne(filterObj, [{ $set: { [arrayField]: swappedArray } }]); //prettier-ignore
+    return updateData;
+  }
+
   //---------------
 
   async matchMultiItems() {
@@ -90,5 +134,23 @@ class dbModel {
     return deleteData;
   }
 }
+
+// Builds { $set, $unset } against the entry the filter matched ("$" positional), skipping $-prefixed field names
+const buildArrayEntryUpdate = (arrayField, setObj, unsetFields) => {
+  const setPaths = {};
+  for (const field of Object.keys(setObj || {})) {
+    if (!field.startsWith("$")) setPaths[`${arrayField}.$.${field}`] = setObj[field];
+  }
+
+  const unsetPaths = {};
+  for (const field of unsetFields || []) {
+    if (!field.startsWith("$")) unsetPaths[`${arrayField}.$.${field}`] = "";
+  }
+
+  const updateObj = {};
+  if (Object.keys(setPaths).length) updateObj.$set = setPaths;
+  if (Object.keys(unsetPaths).length) updateObj.$unset = unsetPaths;
+  return updateObj;
+};
 
 export default dbModel;

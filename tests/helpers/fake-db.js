@@ -56,6 +56,56 @@ export class FakeDbModel {
     return { acknowledged: true, matchedCount: 1, modifiedCount: 1 };
   }
 
+  // The array methods below always build new arrays and entries, so seeded test constants stay untouched
+
+  async pushArrayEntry() {
+    const { keyToLookup, itemValue, arrayField, entryKey, entryObj } = this.dataObject;
+    const doc = findFirstDoc(this.collection, { [keyToLookup]: itemValue });
+    const entryArray = doc?.[arrayField] || [];
+    if (!doc || findEntryIndex(entryArray, entryKey, entryObj[entryKey]) !== -1) return { acknowledged: true, matchedCount: 0, modifiedCount: 0 };
+    doc[arrayField] = [...entryArray, { ...entryObj }];
+    return { acknowledged: true, matchedCount: 1, modifiedCount: 1 };
+  }
+
+  async updateArrayEntry() {
+    const { keyToLookup, itemValue, arrayField, entryKey, entryValue, setObj, unsetFields } = this.dataObject;
+    const doc = findFirstDoc(this.collection, { [keyToLookup]: itemValue });
+    const index = doc ? findEntryIndex(doc[arrayField] || [], entryKey, entryValue) : -1;
+    if (index === -1) return { acknowledged: true, matchedCount: 0, modifiedCount: 0 };
+
+    const updatedEntry = { ...doc[arrayField][index], ...stripDollarKeys(setObj || {}) };
+    for (const field of unsetFields || []) delete updatedEntry[field];
+    doc[arrayField] = [...doc[arrayField]];
+    doc[arrayField][index] = updatedEntry;
+    return { acknowledged: true, matchedCount: 1, modifiedCount: 1 };
+  }
+
+  async pullArrayEntry() {
+    const { keyToLookup, itemValue, arrayField, entryKey, entryValue } = this.dataObject;
+    const doc = findFirstDoc(this.collection, { [keyToLookup]: itemValue });
+    if (!doc) return { acknowledged: true, matchedCount: 0, modifiedCount: 0 };
+    const index = findEntryIndex(doc[arrayField] || [], entryKey, entryValue);
+    if (index === -1) return { acknowledged: true, matchedCount: 1, modifiedCount: 0 };
+
+    doc[arrayField] = [...doc[arrayField]];
+    doc[arrayField].splice(index, 1);
+    return { acknowledged: true, matchedCount: 1, modifiedCount: 1 };
+  }
+
+  async swapArrayEntries() {
+    const { keyToLookup, itemValue, arrayField, entryKey, firstIndex, firstValue, secondIndex, secondValue } = this.dataObject;
+    const doc = findFirstDoc(this.collection, { [keyToLookup]: itemValue });
+    const entryArray = doc?.[arrayField] || [];
+    const positionsMatch = entryArray[firstIndex]?.[entryKey] === firstValue && entryArray[secondIndex]?.[entryKey] === secondValue;
+    if (!positionsMatch) return { acknowledged: true, matchedCount: 0, modifiedCount: 0 };
+
+    const swappedArray = [...entryArray];
+    swappedArray[firstIndex] = entryArray[secondIndex];
+    swappedArray[secondIndex] = entryArray[firstIndex];
+    doc[arrayField] = swappedArray;
+    return { acknowledged: true, matchedCount: 1, modifiedCount: 1 };
+  }
+
   async matchMultiItems() {
     const { keyToLookup1, keyToLookup2, keyToLookup3, itemValue1, itemValue2, itemValue3 } = this.dataObject;
     const doc = findFirstDoc(this.collection, {
@@ -119,6 +169,13 @@ const docMatches = (doc, matchObj) => {
     if (doc[key] !== matchObj[key]) return false;
   }
   return true;
+};
+
+const findEntryIndex = (entryArray, entryKey, entryValue) => {
+  for (let i = 0; i < entryArray.length; i++) {
+    if (entryArray[i][entryKey] === entryValue) return i;
+  }
+  return -1;
 };
 
 const stripDollarKeys = (updateObj) => {

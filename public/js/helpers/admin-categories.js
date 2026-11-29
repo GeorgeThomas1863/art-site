@@ -7,6 +7,8 @@ import { buildLetterInput } from "../forms/admin-form.js";
 const lastAutoProductCodes = { add: "", edit: "" };
 // Monotonic per-mode request ids: with several prefills in flight, only the newest may write the field
 const prefillRequestIds = { add: 0, edit: 0 };
+// Last default description put in the add form, so it can be swapped without clobbering typed text
+let lastAutoDescription = "";
 let categoryCache = null;
 
 //LOAD (entry point: admin page init warms the cache; Edit Categories modal open + refresh/add/rename/delete/letter change fill the list)
@@ -20,6 +22,7 @@ export const loadCategories = async () => {
   await populateCategorySelects(categoryArray);
   populateSubcategorySelect("add");
   populateSubcategorySelect("edit");
+  prefillDefaultDescription();
   await prefillNextProductCode("add");
 
   return categoryArray;
@@ -35,6 +38,7 @@ export const fillProductTypeSelects = async () => {
   await populateCategorySelects(categoryCache);
   populateSubcategorySelect("add");
   populateSubcategorySelect("edit");
+  prefillDefaultDescription();
   await prefillNextProductCode("add");
 
   return true;
@@ -47,9 +51,12 @@ export const populateCategoryList = async (categoryArray) => {
   const categoryList = document.getElementById("category-list");
   if (!categoryList) return null;
 
-  // Read before the redraw so an add row the admin opened stays open (a fresh modal has none open)
-  const openAddKeys = findOpenSubcategoryAddKeys(categoryList);
-  const descriptionOpenStates = findDescriptionOpenStates(categoryList);
+  // Read before the redraw so rows the admin opened stay open (a fresh modal has none open)
+  const openStates = {
+    addKeys: findOpenSubcategoryAddKeys(categoryList),
+    descriptions: findDescriptionOpenStates(categoryList),
+    defaultRowIds: findOpenDefaultDescriptionRowIds(categoryList),
+  };
   categoryList.innerHTML = "";
 
   if (!categoryArray || !categoryArray.length) {
@@ -62,7 +69,7 @@ export const populateCategoryList = async (categoryArray) => {
 
   for (let i = 0; i < categoryArray.length; i++) {
     const category = categoryArray[i];
-    const categoryItem = buildCategoryItem(category, openAddKeys.has(category.key), shouldOpenDescription(category, descriptionOpenStates));
+    const categoryItem = buildCategoryItem(category, buildCategoryOpenState(category, openStates));
     if (!categoryItem) continue;
     categoryList.append(categoryItem);
   }
@@ -91,13 +98,28 @@ const findDescriptionOpenStates = (categoryList) => {
   return openStates;
 };
 
-// A row already on screen keeps the admin's open/hidden choice; a new row starts open only if it has a description
-const shouldOpenDescription = (category, openStates) => {
-  if (openStates.has(category.key)) return openStates.get(category.key);
-  return Boolean(category.description);
+const findOpenDefaultDescriptionRowIds = (categoryList) => {
+  const openIds = new Set();
+  const openRows = categoryList.querySelectorAll(".default-description-row:not(.hidden)");
+  for (let i = 0; i < openRows.length; i++) {
+    openIds.add(openRows[i].id);
+  }
+
+  return openIds;
 };
 
-const buildCategoryItem = (category, isAddOpen, isDescriptionOpen) => {
+// A row already on screen keeps the admin's open/hidden choice; a new category description row starts
+// open only if it has a description, and a new default description row starts closed
+const buildCategoryOpenState = (category, openStates) => {
+  const key = category.key;
+  return {
+    isAddOpen: openStates.addKeys.has(key),
+    isDescriptionOpen: openStates.descriptions.has(key) ? openStates.descriptions.get(key) : Boolean(category.description),
+    openDefaultRowIds: openStates.defaultRowIds,
+  };
+};
+
+const buildCategoryItem = (category, openState) => {
   if (!category) return null;
   const count = category.productCount || 0;
 
@@ -145,7 +167,7 @@ const buildCategoryItem = (category, isAddOpen, isDescriptionOpen) => {
   deleteButton.setAttribute("data-title", category.title);
   deleteButton.setAttribute("data-count", count);
 
-  const subcategoryPanel = buildSubcategoryPanel(category, isAddOpen, isDescriptionOpen);
+  const subcategoryPanel = buildSubcategoryPanel(category, openState);
 
   categoryItem.append(dragHandle, titleInput, letterInput, countSpan, deleteButton, subcategoryPanel);
   return categoryItem;
@@ -182,7 +204,7 @@ const buildDescriptionPanel = (category, isOpen) => {
 
 const setDescriptionToggleState = (toggleButton, isOpen) => {
   const hasDescription = toggleButton.getAttribute("data-has-description") === "true";
-  const closedLabel = hasDescription ? "Edit description" : "+ Add description";
+  const closedLabel = hasDescription ? "Edit Category Description" : "+ Add Category Description";
   toggleButton.textContent = isOpen ? "− Hide description" : closedLabel;
   toggleButton.setAttribute("aria-expanded", isOpen ? "true" : "false");
 };
@@ -220,19 +242,86 @@ const buildCategoryDescriptionInput = (category) => {
   return descriptionInput;
 };
 
-// Description (or "+ Add description" link) first, then subcategory rows, then add-subcategory link
-const buildSubcategoryPanel = (category, isAddOpen, isDescriptionOpen) => {
+// Category description first, then each subcategory row with its default product description link under it
+// (or the category's own link when it has no subcategories), then the add-subcategory link
+const buildSubcategoryPanel = (category, openState) => {
   const panel = document.createElement("div");
   panel.className = "subcategory-panel";
-  panel.append(buildDescriptionPanel(category, isDescriptionOpen));
+  panel.append(buildDescriptionPanel(category, openState.isDescriptionOpen));
 
+  const openRowIds = openState.openDefaultRowIds;
   const subcategories = category.subcategories || [];
+  if (!subcategories.length) panel.append(buildDefaultDescriptionPanel(category.key, "", category.title, category.defaultProductDescription, openRowIds));
   for (let i = 0; i < subcategories.length; i++) {
-    panel.append(buildSubcategoryRow(category, subcategories[i], i, subcategories.length));
+    const subcategory = subcategories[i];
+    panel.append(buildSubcategoryRow(category, subcategory, i, subcategories.length));
+    panel.append(buildDefaultDescriptionPanel(category.key, subcategory.key, subcategory.title, subcategory.defaultProductDescription, openRowIds));
   }
 
-  panel.append(buildSubcategoryToggleRow(category, isAddOpen), buildAddSubcategoryRow(category, isAddOpen));
+  panel.append(buildSubcategoryToggleRow(category, openState.isAddOpen), buildAddSubcategoryRow(category, openState.isAddOpen));
   return panel;
+};
+
+// "+ Add default product description for <name>" link plus the box it shows/hides (collapsed by default).
+// subcategoryKey is "" for a category without subcategories.
+const buildDefaultDescriptionPanel = (categoryKey, subcategoryKey, title, defaultProductDescription, openRowIds) => {
+  const defaultId = subcategoryKey ? `${categoryKey}-${subcategoryKey}` : categoryKey;
+  const rowId = `default-description-row-${defaultId}`;
+  const isOpen = openRowIds.has(rowId);
+
+  const panel = document.createElement("div");
+  panel.className = "category-description-panel";
+
+  const toggleRow = document.createElement("div");
+  toggleRow.className = "subcategory-row subcategory-toggle-row";
+
+  const toggleButton = document.createElement("button");
+  toggleButton.className = "btn-toggle-subcategory-add";
+  toggleButton.type = "button";
+  toggleButton.id = `toggle-default-description-${defaultId}`;
+  toggleButton.setAttribute("data-label", "toggle-default-description");
+  toggleButton.setAttribute("data-default-id", defaultId);
+  toggleButton.setAttribute("data-title", title);
+  toggleButton.setAttribute("data-has-default", Boolean(defaultProductDescription));
+  setDefaultDescriptionToggleState(toggleButton, isOpen);
+
+  toggleRow.append(document.createElement("span"), toggleButton);
+
+  const editRow = document.createElement("div");
+  editRow.className = isOpen ? "default-description-row" : "default-description-row hidden";
+  editRow.id = rowId;
+  editRow.append(document.createElement("span"), buildDefaultDescriptionInput(categoryKey, subcategoryKey, defaultId, title, defaultProductDescription));
+
+  panel.append(toggleRow, editRow);
+  return panel;
+};
+
+const setDefaultDescriptionToggleState = (toggleButton, isOpen) => {
+  const title = toggleButton.getAttribute("data-title");
+  const hasDefault = toggleButton.getAttribute("data-has-default") === "true";
+  const closedLabel = hasDefault ? `Edit default product description for ${title}` : `+ Add default product description for ${title}`;
+  toggleButton.textContent = isOpen ? `− Hide default product description for ${title}` : closedLabel;
+  toggleButton.setAttribute("aria-expanded", isOpen ? "true" : "false");
+};
+
+// Saves when the box loses focus
+const buildDefaultDescriptionInput = (categoryKey, subcategoryKey, defaultId, title, defaultProductDescription) => {
+  const descriptionInput = document.createElement("textarea");
+  descriptionInput.className = "form-input category-description-input";
+  descriptionInput.id = `default-description-${defaultId}`;
+  descriptionInput.rows = 3;
+  descriptionInput.maxLength = 3000;
+  descriptionInput.value = defaultProductDescription || "";
+  descriptionInput.placeholder = "Pre-fills the Description of new products (optional)";
+  descriptionInput.title = "Default product description - click away to save";
+  descriptionInput.setAttribute("aria-label", `${title} default product description`);
+  descriptionInput.setAttribute("data-label", "default-description-input");
+  descriptionInput.setAttribute("data-category-key", categoryKey);
+  descriptionInput.setAttribute("data-key", subcategoryKey);
+  descriptionInput.setAttribute("data-default-id", defaultId);
+  descriptionInput.setAttribute("data-description", defaultProductDescription || "");
+
+  return descriptionInput;
 };
 
 // "+ Add subcategory" link that shows/hides the add row below it (collapsed by default)
@@ -482,13 +571,20 @@ const hasSubcategoryKey = (subcategories, key) => {
 };
 
 const findCachedSubcategories = (categoryKey) => {
-  if (!categoryCache) return [];
+  const category = findCachedCategory(categoryKey);
+  if (!category) return [];
+
+  return category.subcategories || [];
+};
+
+const findCachedCategory = (categoryKey) => {
+  if (!categoryCache) return null;
 
   for (let i = 0; i < categoryCache.length; i++) {
-    if (categoryCache[i].key === categoryKey) return categoryCache[i].subcategories || [];
+    if (categoryCache[i].key === categoryKey) return categoryCache[i];
   }
 
-  return [];
+  return null;
 };
 
 const buildSubcategoryOption = (value, text) => {
@@ -526,6 +622,37 @@ export const prefillNextProductCode = async (mode) => {
   lastAutoProductCodes[mode] = data.productCode;
   productCodeInput.value = data.productCode;
   return data.productCode;
+};
+
+// Add form only: puts the chosen category's (or subcategory's) default description in the Description box.
+// Text the admin typed is never replaced; a default this page put there is swapped when the pick changes.
+export const prefillDefaultDescription = () => {
+  const descriptionInput = document.getElementById("description");
+  const productTypeSelect = document.getElementById("product-type");
+  if (!descriptionInput || !productTypeSelect) return null;
+  if (descriptionInput.value.trim() && descriptionInput.value !== lastAutoDescription) return null;
+
+  const productSubType = document.getElementById("product-sub-type")?.value || "";
+  const defaultDescription = findDefaultProductDescription(productTypeSelect.value, productSubType);
+
+  descriptionInput.value = defaultDescription;
+  lastAutoDescription = defaultDescription;
+  return defaultDescription;
+};
+
+// A category with subcategories only has per-subcategory defaults, so picking "None" there gives no default
+const findDefaultProductDescription = (categoryKey, subcategoryKey) => {
+  const category = findCachedCategory(categoryKey);
+  if (!category) return "";
+
+  const subcategories = category.subcategories || [];
+  if (!subcategories.length) return category.defaultProductDescription || "";
+
+  for (let i = 0; i < subcategories.length; i++) {
+    if (subcategories[i].key === subcategoryKey) return subcategories[i].defaultProductDescription || "";
+  }
+
+  return "";
 };
 
 // Called whenever a saved product is loaded into the edit form: its id is the
@@ -677,7 +804,7 @@ export const runDeleteCategoryDescription = async (button) => {
   return data;
 };
 
-// After a save, the closed link reads "Edit description" or "+ Add description" to match,
+// After a save, the closed link reads "Edit Category Description" or "+ Add Category Description" to match,
 // and the delete button shows only while there is a saved description
 const updateDescriptionToggleLabel = (key, description) => {
   document.getElementById(`delete-description-${key}`)?.classList.toggle("hidden", !description);
@@ -718,6 +845,94 @@ export const closeDescriptionRow = (inputElement) => {
 
   editRow.classList.add("hidden");
   setDescriptionToggleState(toggleButton, false);
+  toggleButton.focus();
+
+  return true;
+};
+
+// Saves in place without redrawing the list, so the cursor can move straight to the next box
+export const runSaveDefaultDescription = async (inputElement) => {
+  if (!inputElement) return null;
+
+  const categoryKey = inputElement.getAttribute("data-category-key");
+  const subcategoryKey = inputElement.getAttribute("data-key") || "";
+  const oldDescription = inputElement.getAttribute("data-description") || "";
+  const newDescription = inputElement.value.trim();
+  if (!categoryKey) return null;
+  if (newDescription === oldDescription) return null;
+
+  const params = { route: "/update-default-product-description-route", categoryKey, subcategoryKey, defaultProductDescription: newDescription };
+  const data = await sendToBack(params);
+  if (!data || !data.success) {
+    await displayPopup(data?.message || "Failed to save default product description", "error");
+    inputElement.value = oldDescription;
+    return null;
+  }
+
+  inputElement.value = newDescription;
+  inputElement.setAttribute("data-description", newDescription);
+  storeCachedDefaultDescription(categoryKey, subcategoryKey, newDescription);
+  updateDefaultDescriptionToggleLabel(inputElement.getAttribute("data-default-id"), newDescription);
+  await displayPopup(data.message || "Default product description saved", "success");
+
+  return data;
+};
+
+// Keeps the cache the add form reads in step with a save, since a save does not reload the categories
+const storeCachedDefaultDescription = (categoryKey, subcategoryKey, description) => {
+  const category = findCachedCategory(categoryKey);
+  if (!category) return null;
+
+  if (!subcategoryKey) {
+    category.defaultProductDescription = description;
+    return true;
+  }
+
+  const subcategories = category.subcategories || [];
+  for (let i = 0; i < subcategories.length; i++) {
+    if (subcategories[i].key === subcategoryKey) subcategories[i].defaultProductDescription = description;
+  }
+
+  return true;
+};
+
+const updateDefaultDescriptionToggleLabel = (defaultId, description) => {
+  const toggleButton = document.getElementById(`toggle-default-description-${defaultId}`);
+  if (!toggleButton) return null;
+
+  const isOpen = toggleButton.getAttribute("aria-expanded") === "true";
+  toggleButton.setAttribute("data-has-default", Boolean(description));
+  setDefaultDescriptionToggleState(toggleButton, isOpen);
+
+  return true;
+};
+
+// Opens or closes one default product description box; opening puts the cursor in it
+export const toggleDefaultDescriptionRow = (toggleButton) => {
+  if (!toggleButton) return null;
+
+  const defaultId = toggleButton.getAttribute("data-default-id");
+  const editRow = document.getElementById(`default-description-row-${defaultId}`);
+  if (!editRow) return null;
+
+  const isOpen = editRow.classList.toggle("hidden") === false;
+  setDefaultDescriptionToggleState(toggleButton, isOpen);
+  if (isOpen) document.getElementById(`default-description-${defaultId}`)?.focus();
+
+  return isOpen;
+};
+
+// Escape inside a default description box closes it and returns focus to its toggle link (the blur saves it)
+export const closeDefaultDescriptionRow = (inputElement) => {
+  if (!inputElement) return null;
+
+  const defaultId = inputElement.getAttribute("data-default-id");
+  const editRow = document.getElementById(`default-description-row-${defaultId}`);
+  const toggleButton = document.getElementById(`toggle-default-description-${defaultId}`);
+  if (!editRow || !toggleButton) return null;
+
+  editRow.classList.add("hidden");
+  setDefaultDescriptionToggleState(toggleButton, false);
   toggleButton.focus();
 
   return true;

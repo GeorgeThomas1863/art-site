@@ -12,6 +12,7 @@ import {
   addCategory,
   updateCategoryTitle,
   updateCategoryDescription,
+  updateDefaultProductDescription,
   updateCategoryLetter,
   deleteCategory,
   findCategory,
@@ -174,15 +175,15 @@ describe("buildCategoryList", () => {
     const list = await buildCategoryList();
 
     expect(list).toEqual([
-      { key: "acorns", title: "Acorns", letter: "A", description: "", productCount: 2, subcategories: [] },
-      { key: "geodes", title: "Geodes", letter: "G", description: "", productCount: 1, subcategories: [] },
+      { key: "acorns", title: "Acorns", letter: "A", description: "", defaultProductDescription: "", productCount: 2, subcategories: [] },
+      { key: "geodes", title: "Geodes", letter: "G", description: "", defaultProductDescription: "", productCount: 1, subcategories: [] },
     ]);
   });
 
   it("reports zero products for a category nothing uses", async () => {
     seedCollection(CATEGORIES, [{ key: "other", title: "Other", letter: "O", description: "" }]);
     const list = await buildCategoryList();
-    expect(list).toEqual([{ key: "other", title: "Other", letter: "O", description: "", productCount: 0, subcategories: [] }]);
+    expect(list).toEqual([{ key: "other", title: "Other", letter: "O", description: "", defaultProductDescription: "", productCount: 0, subcategories: [] }]);
   });
 });
 
@@ -514,6 +515,69 @@ describe("updateCategoryDescription", () => {
     expect((await updateCategoryDescription({ key: "acorns", description: { $set: "x" } })).success).toBe(false);
     expect((await updateCategoryDescription({ key: "acorns", description: "x".repeat(3001) })).success).toBe(false);
     expect(readCollection(CATEGORIES)[0].description).toBe("Keep");
+  });
+});
+
+describe("updateDefaultProductDescription", () => {
+  const WEARABLE = { key: "wearableArt", title: "Wearable Art", letter: "W", subcategories: [{ key: "earrings", title: "Earrings" }, { key: "rings", title: "Rings", letter: "R" }] };
+
+  it("saves a trimmed default on one subcategory and leaves the others alone", async () => {
+    seedCollection(CATEGORIES, [WEARABLE]);
+
+    const result = await updateDefaultProductDescription({ categoryKey: "wearableArt", subcategoryKey: "rings", defaultProductDescription: "  Sterling silver band  " });
+
+    expect(result).toEqual({ success: true, message: 'Default product description saved for "Rings"', defaultProductDescription: "Sterling silver band" });
+    const saved = readCollection(CATEGORIES)[0];
+    expect(saved.subcategories).toEqual([
+      { key: "earrings", title: "Earrings" },
+      { key: "rings", title: "Rings", letter: "R", defaultProductDescription: "Sterling silver band" },
+    ]);
+    expect(saved.defaultProductDescription).toBeUndefined();
+  });
+
+  it("saves the default on the category itself when it has no subcategories", async () => {
+    seedCollection(CATEGORIES, [{ key: "geodes", title: "Geodes", letter: "G" }]);
+
+    const result = await updateDefaultProductDescription({ categoryKey: "geodes", subcategoryKey: "", defaultProductDescription: "Felted geode" });
+
+    expect(result.success).toBe(true);
+    expect(readCollection(CATEGORIES)[0].defaultProductDescription).toBe("Felted geode");
+  });
+
+  it("clears a default when given empty text", async () => {
+    seedCollection(CATEGORIES, [{ key: "geodes", title: "Geodes", letter: "G", defaultProductDescription: "Old" }]);
+
+    const result = await updateDefaultProductDescription({ categoryKey: "geodes", defaultProductDescription: "   " });
+
+    expect(result.message).toBe('Default product description cleared for "Geodes"');
+    expect(readCollection(CATEGORIES)[0].defaultProductDescription).toBe("");
+  });
+
+  it("refuses a category-level default when the category has subcategories", async () => {
+    seedCollection(CATEGORIES, [WEARABLE]);
+
+    const result = await updateDefaultProductDescription({ categoryKey: "wearableArt", defaultProductDescription: "Anything" });
+
+    expect(result.success).toBe(false);
+    expect(readCollection(CATEGORIES)[0].defaultProductDescription).toBeUndefined();
+  });
+
+  it("rejects an unknown category or subcategory, non-text input, or text over 3000 characters", async () => {
+    seedCollection(CATEGORIES, [WEARABLE]);
+    expect(await updateDefaultProductDescription({ categoryKey: "nope", defaultProductDescription: "X" })).toEqual({ success: false, message: "Category not found" });
+    expect(await updateDefaultProductDescription({ categoryKey: "wearableArt", subcategoryKey: "nope", defaultProductDescription: "X" })).toEqual({ success: false, message: "Subcategory not found" });
+    expect((await updateDefaultProductDescription({ categoryKey: "wearableArt", subcategoryKey: "rings", defaultProductDescription: { $set: "x" } })).success).toBe(false);
+    expect((await updateDefaultProductDescription({ categoryKey: "wearableArt", subcategoryKey: "rings", defaultProductDescription: "x".repeat(3001) })).success).toBe(false);
+    expect(readCollection(CATEGORIES)[0].subcategories[1].defaultProductDescription).toBeUndefined();
+  });
+
+  it("is returned by buildCategoryList on the category and on each subcategory", async () => {
+    seedCollection(CATEGORIES, [{ ...WEARABLE, subcategories: [{ key: "rings", title: "Rings", defaultProductDescription: "Band" }] }]);
+
+    const list = await buildCategoryList();
+
+    expect(list[0].defaultProductDescription).toBe("");
+    expect(list[0].subcategories[0].defaultProductDescription).toBe("Band");
   });
 });
 

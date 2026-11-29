@@ -1,6 +1,6 @@
 import { runModalTrigger, runModalClose, runChangeStatusCard, updateAdminStats } from "./helpers/admin-run.js"; //prettier-ignore
 import { runAddNewProduct, runEditProduct, runDeleteProduct, changeAdminProductSelector, changeAdminProductFilter, changeAdminProductSubFilter, changeEditProductType, changeEditProductSubType, resetEditSubcategory, runAddPicSlot, runRemovePicSlot, toggleAdminPicSelector, closeAdminPicSelector, selectAdminProductByPic, moveAdminPicSelectorFocus } from "./helpers/admin-products.js";
-import { runAddCategory, runDeleteCategory, runRenameCategory, runSaveCategoryDescription, toggleDescriptionRow, closeDescriptionRow, runDeleteCategoryDescription, runChangeCategoryLetter, loadCategories, prefillNextProductCode, populateSubcategorySelect, runAddSubcategory, toggleSubcategoryAddRow, closeSubcategoryAddRow, runChangeSubcategoryLetter, runRenameSubcategory, runMoveSubcategory, runDeleteSubcategory, startCategoryDrag, moveCategoryDrag, endCategoryDrag, cancelCategoryDrag } from "./helpers/admin-categories.js"; //prettier-ignore
+import { runAddCategory, runDeleteCategory, runRenameCategory, runSaveCategoryDescription, toggleDescriptionRow, closeDescriptionRow, runDeleteCategoryDescription, runSaveDefaultDescription, toggleDefaultDescriptionRow, closeDefaultDescriptionRow, prefillDefaultDescription, runChangeCategoryLetter, loadCategories, prefillNextProductCode, populateSubcategorySelect, runAddSubcategory, toggleSubcategoryAddRow, closeSubcategoryAddRow, runChangeSubcategoryLetter, runRenameSubcategory, runMoveSubcategory, runDeleteSubcategory, startCategoryDrag, moveCategoryDrag, endCategoryDrag, cancelCategoryDrag } from "./helpers/admin-categories.js"; //prettier-ignore
 import { runAddNewEvent, runEditEvent, runDeleteEvent, changeAdminEventSelector } from "./helpers/admin-events.js";
 import { runSendNewsletter, runSendTestNewsletter, runAddSubscriber, runRemoveSubscriber, runRefreshSubscriberList, changeAdminNewsletterSelector, runDeleteNewsletter, runUpdateNewsletter, handleQuillImageClick, runNewsletterImageUpload } from "./helpers/admin-newsletter.js";
 import { runSlotUploadClick, runSlotUploadPic, runDeleteSlotImage, runEditSlotImage } from "./helpers/upload-pic.js";
@@ -157,6 +157,7 @@ export const clickHandler = async (e) => {
   if (clickType === "toggle-add-subcategory") toggleSubcategoryAddRow(clickElement);
   if (clickType === "toggle-category-description") toggleDescriptionRow(clickElement);
   if (clickType === "remove-category-description") await runDeleteCategoryDescription(clickElement);
+  if (clickType === "toggle-default-description") toggleDefaultDescriptionRow(clickElement);
   if (clickType === "add-subcategory") await runAddSubcategory(clickElement);
   if (clickType === "move-subcategory") await runMoveSubcategory(clickElement);
   if (clickType === "remove-subcategory") await runDeleteSubcategory(clickElement);
@@ -189,6 +190,10 @@ export const keyHandler = async (e) => {
     }
     if (keyType === "category-description-input") {
       closeDescriptionRow(e.target);
+      return;
+    }
+    if (keyType === "default-description-input") {
+      closeDefaultDescriptionRow(e.target);
       return;
     }
     if (document.getElementById('image-editor-overlay')?.classList.contains('visible')) {
@@ -283,16 +288,19 @@ export const changeHandler = async (e) => {
   //Product type -> auto-fill next product code
   // Subcategory list first: the code prefill awaits a fetch, and the old category's list must not stay pickable meanwhile
   if (changeId === "product-type") populateSubcategorySelect("add", "");
+  if (changeId === "product-type") prefillDefaultDescription();
   if (changeId === "product-type") await prefillNextProductCode("add");
   if (changeId === "edit-product-type") resetEditSubcategory(changeElement);
   if (changeId === "edit-product-type") await changeEditProductType(changeElement);
   // A lettered subcategory has its own code prefix, so picking one re-suggests the code
+  if (changeId === "product-sub-type") prefillDefaultDescription();
   if (changeId === "product-sub-type") await prefillNextProductCode("add");
   if (changeId === "edit-product-sub-type") await changeEditProductSubType(changeElement);
 
   //Category name + letter picker in the Edit Categories modal
   if (changeType === "category-title-input") await runRenameCategory(changeElement);
   if (changeType === "category-description-input") await runSaveCategoryDescription(changeElement);
+  if (changeType === "default-description-input") await runSaveDefaultDescription(changeElement);
   if (changeType === "category-letter-select") await runChangeCategoryLetter(changeElement);
   if (changeType === "subcategory-title-input") await runRenameSubcategory(changeElement);
   if (changeType === "subcategory-letter-input") await runChangeSubcategoryLetter(changeElement);

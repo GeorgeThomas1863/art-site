@@ -2,7 +2,7 @@
 // Products point at one through productSubType. A lettered subcategory's products take that
 // product-code prefix instead of the category's; deleting a subcategory never touches products.
 
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 
 vi.mock("axios", () => {
   return { default: { post: vi.fn() } };
@@ -15,11 +15,12 @@ import {
   updateCategoryLetter,
   moveSubcategory,
   deleteSubcategory,
+  updateDefaultProductDescription,
   buildCategoryList,
   buildNextProductCode,
 } from "../src/categories.js";
 import { addSubcategoryControl, editProductControl, addNewProductControl, updateSubcategoryLetterControl, nextProductCodeControl } from "../controllers/data-controller.js"; //prettier-ignore
-import { seedCollection, readCollection } from "./helpers/fake-db.js";
+import { seedCollection, readCollection, FakeDbModel } from "./helpers/fake-db.js";
 import { buildReq, buildProductDoc } from "./helpers/mock-req.js";
 
 const CATEGORIES = process.env.CATEGORIES_COLLECTION;
@@ -325,6 +326,113 @@ describe("deleteSubcategory", () => {
     seedWearableArt([EARRINGS]);
     const result = await deleteSubcategory({ categoryKey: "wearableArt", subcategoryKey: "rings" });
     expect(result).toEqual({ success: false, message: "Subcategory not found" });
+  });
+});
+
+//---------- concurrent edits ----------
+
+// Each save reads the category first, then writes. These tests slip a second edit in between,
+// the way a second admin tab would, and check that the write does not undo it.
+describe("subcategory saves with a concurrent edit", () => {
+  // readMethod: getUniqueItem for most saves; the letter save reads every category through getAll
+  const runAfterNextRead = (concurrentEdit, readMethod = "getUniqueItem") => {
+    const originalRead = FakeDbModel.prototype[readMethod];
+    const readSpy = vi.spyOn(FakeDbModel.prototype, readMethod);
+    readSpy.mockImplementationOnce(async function () {
+      const readData = await originalRead.call(this);
+      await concurrentEdit();
+      return readData;
+    });
+    return readSpy;
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("saving a default description keeps a rename made after its read", async () => {
+    seedWearableArt([EARRINGS, RINGS]);
+    runAfterNextRead(() => updateSubcategoryTitle({ categoryKey: "wearableArt", subcategoryKey: "earrings", title: "Ear Cuffs" }));
+
+    const result = await updateDefaultProductDescription({ categoryKey: "wearableArt", subcategoryKey: "rings", defaultProductDescription: "Silver band" });
+
+    expect(result.success).toBe(true);
+    expect(readSubcategories()).toEqual([{ key: "earrings", title: "Ear Cuffs" }, { ...RINGS, defaultProductDescription: "Silver band" }]);
+  });
+
+  it("renaming keeps a default description saved after its read", async () => {
+    seedWearableArt([EARRINGS, RINGS]);
+    runAfterNextRead(() => updateDefaultProductDescription({ categoryKey: "wearableArt", subcategoryKey: "rings", defaultProductDescription: "Silver band" }));
+
+    await updateSubcategoryTitle({ categoryKey: "wearableArt", subcategoryKey: "earrings", title: "Ear Cuffs" });
+
+    expect(readSubcategories()).toEqual([{ key: "earrings", title: "Ear Cuffs" }, { ...RINGS, defaultProductDescription: "Silver band" }]);
+  });
+
+  it("changing a letter keeps a description saved on the same subcategory after its read", async () => {
+    seedWearableArt([EARRINGS]);
+    seedCollection(PRODUCTS, []);
+    runAfterNextRead(() => updateDefaultProductDescription({ categoryKey: "wearableArt", subcategoryKey: "earrings", defaultProductDescription: "Hoops" }), "getAll");
+
+    await updateSubcategoryLetter({ categoryKey: "wearableArt", subcategoryKey: "earrings", letter: "E" });
+
+    expect(readSubcategories()).toEqual([{ ...EARRINGS, letter: "E", defaultProductDescription: "Hoops" }]);
+  });
+
+  it("adding keeps a subcategory added by someone else after its read, and refuses a duplicate", async () => {
+    seedWearableArt([EARRINGS]);
+    runAfterNextRead(() => addSubcategory({ categoryKey: "wearableArt", title: "Necklaces" }));
+    await addSubcategory({ categoryKey: "wearableArt", title: "Rings" });
+    expect(readSubcategories()).toEqual([EARRINGS, NECKLACES, RINGS]);
+
+    runAfterNextRead(() => addSubcategory({ categoryKey: "wearableArt", title: "Bracelets" }));
+    const duplicate = await addSubcategory({ categoryKey: "wearableArt", title: "Bracelets" });
+    expect(duplicate).toEqual({ success: false, message: "Subcategory already exists" });
+    expect(readSubcategories()).toEqual([EARRINGS, NECKLACES, RINGS, { key: "bracelets", title: "Bracelets" }]);
+  });
+
+  it("moving swaps the stored entries, keeping a description saved after its read", async () => {
+    seedWearableArt([EARRINGS, NECKLACES]);
+    runAfterNextRead(() => updateDefaultProductDescription({ categoryKey: "wearableArt", subcategoryKey: "earrings", defaultProductDescription: "Hoops" }));
+
+    const result = await moveSubcategory({ categoryKey: "wearableArt", subcategoryKey: "earrings", direction: "down" });
+
+    expect(result.success).toBe(true);
+    expect(readSubcategories()).toEqual([NECKLACES, { ...EARRINGS, defaultProductDescription: "Hoops" }]);
+  });
+
+  it("refuses to move when the order changed after its read, leaving the list as the other edit left it", async () => {
+    seedWearableArt([EARRINGS, NECKLACES, RINGS]);
+    runAfterNextRead(() => deleteSubcategory({ categoryKey: "wearableArt", subcategoryKey: "earrings" }));
+
+    const result = await moveSubcategory({ categoryKey: "wearableArt", subcategoryKey: "necklaces", direction: "down" });
+
+    expect(result).toEqual({ success: false, message: "Subcategories changed while moving; reload and try again" });
+    expect(readSubcategories()).toEqual([NECKLACES, RINGS]);
+  });
+
+  it("reports a subcategory deleted after the read instead of bringing it back", async () => {
+    seedWearableArt([EARRINGS, RINGS]);
+    runAfterNextRead(() => deleteSubcategory({ categoryKey: "wearableArt", subcategoryKey: "rings" }));
+
+    const result = await updateSubcategoryTitle({ categoryKey: "wearableArt", subcategoryKey: "rings", title: "Bands" });
+
+    expect(result).toEqual({ success: false, message: "Subcategory not found" });
+    expect(readSubcategories()).toEqual([EARRINGS]);
+  });
+
+  it("deleting removes one entry and leaves the others untouched", async () => {
+    seedWearableArt([EARRINGS, { ...RINGS, defaultProductDescription: "Band" }]);
+
+    await deleteSubcategory({ categoryKey: "wearableArt", subcategoryKey: "earrings" });
+
+    expect(readSubcategories()).toEqual([{ ...RINGS, defaultProductDescription: "Band" }]);
+  });
+
+  it("deleting reports an unknown category", async () => {
+    seedWearableArt([EARRINGS]);
+    const result = await deleteSubcategory({ categoryKey: "missing", subcategoryKey: "earrings" });
+    expect(result).toEqual({ success: false, message: "Category not found" });
   });
 });
 
